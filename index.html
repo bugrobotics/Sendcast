@@ -72,6 +72,24 @@ input[type=range]{accent-color:var(--accent);width:160px}
 .slot .to{color:var(--muted);font-size:13px}
 .hint{font-size:12px;color:var(--muted)}
 button.link{background:none;border:0;padding:4px 2px;color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.viewbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+.viewbar .days button[aria-pressed="true"] span{color:inherit}
+#favCount{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:2px}
+.searchbox{position:relative;flex:1 1 260px;max-width:420px;min-width:0}
+.searchbox svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+.searchbox input{width:100%;font:inherit;font-size:14px;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px 10px 8px 32px}
+.searchbox input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#viewHint{margin:-8px 0 0}
+.namewrap{display:flex;align-items:flex-start;gap:6px}
+.fav{flex:none;background:none;border:0;padding:2px;margin-top:-1px;line-height:0;cursor:pointer;color:var(--muted);border-radius:4px}
+.fav svg{width:18px;height:18px}
+.fav[aria-pressed="true"]{color:var(--fair)}
+.fav[aria-pressed="true"] path{fill:currentColor}
+.fav:hover{color:var(--fair)}
+.fav:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.pick h2 .fav svg{width:20px;height:20px}
+.empty-state{padding:28px 4px;color:var(--muted);max-width:60ch}
+.empty-state b{color:var(--fg)}
 .weights{border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 .weights summary{cursor:pointer;padding:12px 16px;display:flex;gap:12px;align-items:baseline;list-style:none;font-weight:600}
 .weights summary::-webkit-details-marker{display:none}
@@ -144,7 +162,7 @@ button.link{background:none;border:0;padding:4px 2px;color:var(--accent);text-de
 <div class="wrap">
   <header>
     <h1>Front Range Sendcast</h1>
-    <p class="sub">Where the rock is best within your range today, across <span id="count">all</span> Colorado-area crags. Every hour gets a score from friction temperature, humidity, sun or cloud on the rock, breeze, dew point and rain, and whether the rock has dried since the last storm. The day's score is the best three daylight hours, or your chosen time slot when you set one.</p>
+    <p class="sub">Where the rock is best within your range today, across <span id="count">all</span> Colorado-area crags. Star the ones you climb to build a favorites list. Every hour gets a score from friction temperature, humidity, sun or cloud on the rock, breeze, dew point and rain, and whether the rock has dried since the last storm. The day's score is the best three daylight hours, or your chosen time slot when you set one.</p>
   </header>
 
   <section class="controls" aria-label="Search settings">
@@ -209,6 +227,17 @@ button.link{background:none;border:0;padding:4px 2px;color:var(--accent);text-de
   </details>
 
   <p class="notice" id="notice" hidden></p>
+  <div class="viewbar">
+    <div class="days" id="views" role="group" aria-label="Which areas to show">
+      <button type="button" id="v-near" data-v="near">Nearby</button>
+      <button type="button" id="v-fav" data-v="fav">Favorites <span id="favCount">0</span></button>
+    </div>
+    <div class="searchbox">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input type="search" id="q" placeholder="Search areas by name, town or rock" aria-label="Search areas" autocomplete="off">
+    </div>
+  </div>
+  <p class="hint" id="viewHint" hidden></p>
   <section class="pick" id="pick" aria-live="polite"></section>
   <section class="list" id="list" aria-label="Crags ranked by conditions"></section>
 
@@ -449,7 +478,7 @@ function addSun(wx){                                          // precompute sun 
 const PAST = 2, DAYS = 5, WINDOW = 3;
 
 const $ = id => document.getElementById(id);
-const state = {origin:{lat:39.7392,lon:-104.9903,label:"Denver"}, radius:50, style:"all", from:null, to:null, day:0, wx:null, live:false, drive:null, driveOk:null};
+const state = {origin:{lat:39.7392,lon:-104.9903,label:"Denver"}, radius:50, style:"all", from:null, to:null, view:"near", q:"", day:0, wx:null, live:false, drive:null, driveOk:null};
 const driveCache = new Map();
 try{ const r = Number(localStorage.getItem("sendcast.radius")); if(r>=10&&r<=250) state.radius=r; const st=localStorage.getItem("sendcast.style"); if(STYLE_NAME[st]) state.style=st;
   const sl=JSON.parse(localStorage.getItem("sendcast.slot")||"null"); if(sl&&sl.from<sl.to){state.from=sl.from; state.to=sl.to;} }catch(e){}
@@ -762,29 +791,56 @@ function drawChart(box){
   svg.querySelector(".hit").addEventListener("pointerleave",()=>{cross.setAttribute("visibility","hidden"); tip.hidden=true;});
 }
 let rsz; addEventListener("resize",()=>{clearTimeout(rsz); rsz=setTimeout(()=>document.querySelectorAll("details.hours[open] .chart").forEach(drawChart),150);});
+// ---------- favorites & search ----------
+const favs = new Set();
+try{ (JSON.parse(localStorage.getItem("sendcast.favs")||"[]")||[]).forEach(n=>{ if(CRAGS.some(c=>c.name===n)) favs.add(n); }); }catch(e){}
+try{ const v=localStorage.getItem("sendcast.view"); if(v==="fav"||v==="near") state.view=v; }catch(e){}
+function saveFavs(){ try{ localStorage.setItem("sendcast.favs",JSON.stringify([...favs])); }catch(e){} }
+const STAR='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+function favBtn(c){ const on=favs.has(c.name); return `<button type="button" class="fav" data-name="${esc(c.name)}" aria-pressed="${on}" aria-label="${on?"Remove":"Add"} ${esc(c.name)} ${on?"from":"to"} favorites" title="${on?"Remove from":"Add to"} favorites">${STAR}</button>`; }
+const norm=x=>x.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+function matches(c,q){ if(!q) return true; const hay=norm([c.name,c.area,c.rock,...c.styles].join(" ")); return norm(q).split(/\s+/).filter(Boolean).every(t=>hay.includes(t)); }
+function syncViews(){
+  document.querySelectorAll("#views button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.v===state.view)));
+  $("favCount").textContent=favs.size;
+}
+
 function render(){
   if(!state.wx) return;
-  const style=state.style==="all"?null:state.style, dr=state.drive;
+  syncViews();
+  const style=state.style==="all"?null:state.style, dr=state.drive, q=state.q.trim(), favView=state.view==="fav";
+  // Nearby: the radius and style filters apply. Favorites and search reach every area; style only narrows Nearby.
   const rows=CRAGS.map((c,j)=>{
-    if(style && !c.styles.includes(style)) return null;
+    if(favView && !favs.has(c.name)) return null;
+    if(!matches(c,q)) return null;
+    if(!favView && !q && style && !c.styles.includes(style)) return null;
     const road=dr&&dr[j]; const d=road?road.mi:miles(state.origin,c);
-    if(d>state.radius) return null;
+    if(!favView && !q && d>state.radius) return null;
     return {c, j, d, t:road?road.min:null, ...dayResult(c,j,style,state.day)};
   }).filter(Boolean).sort((a,b)=>b.s-a.s||(a.t??a.d)-(b.t??b.d));
   const when=dayLabel(state.day).toLowerCase();
+  const hint=$("viewHint");
+  hint.hidden=!(q||favView);
+  hint.textContent = q ? `${rows.length} ${rows.length===1?"area matches":"areas match"} “${q}”${favView?" in your favorites":" across all areas; the radius and style filters are paused while you search"}.`
+                       : favView ? "Your favorites, ranked for "+when+", whatever their distance. Tap the star on any area to add or remove it." : "";
   if(!rows.length){
-    $("pick").innerHTML=`<p>No ${STYLE_NAME[state.style]} areas within ${state.radius} mi of ${esc(state.origin.label)}. Widen the radius to see options.</p>`;
-    $("list").innerHTML=""; return;
+    $("pick").innerHTML="";
+    $("list").innerHTML = favView && !favs.size && !q
+      ? `<div class="empty-state"><b>No favorites yet.</b> Tap the star next to any area in Nearby or in search results, and it will show up here, ranked by conditions.</div>`
+      : q ? `<div class="empty-state"><b>No areas match “${esc(q)}”.</b> Try part of a name, a nearby town, or a rock type like granite or sandstone.</div>`
+      : `<div class="empty-state"><b>No ${STYLE_NAME[state.style]} areas within ${state.radius} mi of ${esc(state.origin.label)}.</b> Widen the radius or search for an area by name.</div>`;
+    return;
   }
   const top=rows[0], [rk,rl]=rating(top.s);
+  const scope = q ? `of the matches for “${esc(q)}”` : favView ? "of your favorites" : `within ${state.radius} mi of ${esc(state.origin.label)}`;
   $("pick").innerHTML=`<div class="big r-${rk}" style="color:var(--c)">${top.s}</div>
-    <div><div class="label">Best ${STYLE_NAME[state.style]} ${when} within ${state.radius} mi of ${esc(state.origin.label)}</div>
-    <h2>${nameLink(top.c)}</h2><p>${away(top)} · ${rl} ${slotSet()?"for":"from"} ${winLabel(top)} · ${Math.round(top.temp)}°F · ${esc(top.notes[0]||"solid all-round conditions")}</p></div>`;
+    <div><div class="label">Best ${STYLE_NAME[state.style]} ${when} ${scope}</div>
+    <h2 class="namewrap">${nameLink(top.c)}${favBtn(top.c)}</h2><p>${away(top)} · ${rl} ${slotSet()?"for":"from"} ${winLabel(top)} · ${Math.round(top.temp)}°F · ${esc(top.notes[0]||"solid all-round conditions")}</p></div>`;
   $("list").innerHTML=rows.map((r,n)=>{
     const [k,l]=rating(r.s);
     return `<article class="row" id="row-${r.j}">
       <div class="rank">${String(n+1).padStart(2,"0")}</div>
-      <div><div class="name">${nameLink(r.c)}</div>
+      <div><div class="name namewrap">${nameLink(r.c)}${favBtn(r.c)}</div>
         <div class="meta">${esc(r.c.area)} · ${away(r)} · ${r.c.elev.toLocaleString()} ft</div>
         <div class="tags">${r.c.styles.map(st=>`<span class="tag st-${st}">${st}</span>`).join("")}<span class="tag">${r.c.rock}</span>${r.c.aspect!=="mixed"?`<span class="tag">${r.c.aspect}-facing</span>`:""}</div>
         ${r.c.access?`<div class="access">${esc(r.c.access)}</div>`:""}</div>
@@ -831,6 +887,10 @@ function syncWeightsNote(){
 buildWeights();
 
 // ---------- controls ----------
+document.addEventListener("click",e=>{ const b=e.target.closest(".fav"); if(!b) return;
+  const n=b.dataset.name; favs.has(n)?favs.delete(n):favs.add(n); saveFavs(); render(); });
+document.querySelectorAll("#views button").forEach(b=>b.onclick=()=>{ state.view=b.dataset.v; try{localStorage.setItem("sendcast.view",state.view)}catch(_){}; render(); });
+let qt; $("q").addEventListener("input",e=>{ clearTimeout(qt); qt=setTimeout(()=>{ state.q=e.target.value; render(); },120); });
 function renderStyles(){ document.querySelectorAll("#styles button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.st===state.style))); }
 document.querySelectorAll("#styles button").forEach(b=>b.onclick=()=>{state.style=b.dataset.st; try{localStorage.setItem("sendcast.style",state.style)}catch(_){}; renderStyles(); render();});
 renderStyles();
